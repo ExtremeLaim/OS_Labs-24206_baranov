@@ -115,3 +115,23 @@ core.*
 *.zip
 *.tar.gz
 *.rar
+
+# =============== Linux binaries and build artifacts ===============
+
+*.out
+*.bin
+*.elf
+
+*.o
+*.a
+*.so
+*.so.*
+*.ko
+
+*.debug
+*.sym
+*.dwo
+*.dwp
+
+*.la
+*.lai
