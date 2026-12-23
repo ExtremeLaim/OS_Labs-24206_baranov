@@ -3,7 +3,6 @@
 #include <stdlib.h>
 #include <pthread.h>
 #include <string.h>
-#include <errno.h>
 #include <sys/types.h>
 #include <unistd.h>
 #include <signal.h>
@@ -13,9 +12,9 @@
 static volatile sig_atomic_t got_sigint = 0;
 static volatile sig_atomic_t stop_thread1 = 0;
 
-static void sigint_handler(int signo)
+static void sigint_handler(int val)
 {
-    (void)signo;
+    (void)val;
     const char msg[] = "Thread 2: SIGINT handled by signal handler\n";
     write(STDOUT_FILENO, msg, sizeof(msg) - 1);
     got_sigint = 1;

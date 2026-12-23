@@ -1,4 +1,4 @@
-SRCS   ?= thread.c
+SRCS   ?= task_a.c
 TARGET ?= $(basename $(SRCS))
 
 CC = gcc

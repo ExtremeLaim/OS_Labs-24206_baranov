@@ -1,18 +1,48 @@
-/*
-1.6. Разработать собственную функцию для создания ядерных потоков - аналог
-pthread_create():
-int mythread_create(mythread_t thread, void *(start_routine), void *arg);
-Функция должна возвращать успех-неуспех.
-Оформите реализацию в виде библиотеки.
-*/
+#ifndef MYTHREAD_H
+#define MYTHREAD_H
 
-typedef struct mythread
+#include <stddef.h>
+
+#ifdef __cplusplus
+extern "C"
 {
+#endif
 
-} mythread_t;
+#define MYTHREAD_SUCCESS 0
+#define MYTHREAD_ENOMEM (-1)
+#define MYTHREAD_EINVAL (-2)
+#define MYTHREAD_EAGAIN (-3)
+#define MYTHREAD_EDEADLK (-4)
+#define MYTHREAD_ESRCH (-5)
 
-int mythread_create(mythread_t thread, void *(start_routine), void *arg);
+    typedef struct mythread *mythread_t;
 
-void mythread_exit(void *retval);
+    /*
+     * errno is same for all threads
+     */
+    int mythread_create(mythread_t *restrict thread, void *(*start_routine)(void *), void *restrict arg);
 
-int mythread_join(mythread_t thread, void **retval);
+    /*
+     * loose exit status and retval for main thread
+     * 'cause main thread created by pthread lib, not by
+     * mythread lib.
+     */
+    _Noreturn void mythread_exit(void *retval);
+
+    /*
+     * double-join, concurent-join - UB
+     */
+    int mythread_join(mythread_t thread, void **retval);
+
+    /*
+     * returns NULL for main thread
+     */
+    mythread_t mythread_self(void);
+
+    const char *mythread_strerror(int code);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* MYTHREAD_H */
