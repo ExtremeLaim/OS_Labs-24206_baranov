@@ -1,0 +1,87 @@
+
+#include "server.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <unistd.h>
+#include <arpa/inet.h>
+#include <errno.h>
+#include <limits.h>
+
+#define SERVER_PORT 8080
+#define SERVER_MAXCONN 100
+#define MIN_PORTNUMBER 1
+#define MAX_PORTNUMBER 65535
+
+int main(int argc, char *argv[])
+{
+    uint16_t s_port = SERVER_PORT;
+    uint32_t max_pconn = SERVER_MAXCONN;
+
+    if (argc > 3)
+    {
+        fprintf(stderr, "Usage: %s [port [max_connections]]\n", argv[0]);
+        return EXIT_FAILURE;
+    }
+
+    if (argc >= 2)
+    {
+        char *end = NULL;
+        errno = 0;
+        long port = strtol(argv[1], &end, 10);
+        if (errno != 0 || *argv[1] == '\0' || *end != '\0' || port < MIN_PORTNUMBER || port > MAX_PORTNUMBER)
+        {
+            fprintf(stderr, "Invalid port: %s\n", argv[1]);
+            return EXIT_FAILURE;
+        }
+        s_port = (uint16_t)port;
+    }
+
+    if (argc == 3)
+    {
+        char *end = NULL;
+        errno = 0;
+        long tmp = strtol(argv[2], &end, 10);
+        if (errno != 0 || *argv[2] == '\0' || *end != '\0' || tmp < 1 || tmp > INT_MAX)
+        {
+            fprintf(stderr, "Invalid max pending connections: %s\n", argv[2]);
+            return EXIT_FAILURE;
+        }
+        max_pconn = (uint32_t)tmp;
+    }
+
+    tcp_server_t server;
+
+    if (tcp_server_init(&server, s_port, max_pconn) < 0)
+    {
+        perror("tcp_server_init");
+        return EXIT_FAILURE;
+    }
+
+    if (tcp_server_start(&server) < 0)
+    {
+        perror("tcp_server_start");
+        return EXIT_FAILURE;
+    }
+
+    printf("Server listening on port %d\n", s_port);
+
+    while (1)
+    {
+        int client_fd = tcp_server_accept(&server);
+
+        if (client_fd < 0)
+        {
+            perror("tcp_server_accept");
+            continue;
+        }
+
+        printf("New client connected, fd=%d\n", client_fd);
+
+        // close(client_fd);
+    }
+
+    tcp_server_stop(&server);
+
+    return EXIT_SUCCESS;
+}
