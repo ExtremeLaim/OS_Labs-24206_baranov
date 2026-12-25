@@ -1,12 +1,12 @@
-
-#include "server.h"
-
 #include <stdio.h>
 #include <stdlib.h>
 #include <unistd.h>
 #include <arpa/inet.h>
 #include <errno.h>
 #include <limits.h>
+
+#include "server.h"
+#include "worker.h"
 
 #define SERVER_PORT 8080
 #define SERVER_MAXCONN 100
@@ -69,16 +69,20 @@ int main(int argc, char *argv[])
     while (1)
     {
         int client_fd = tcp_server_accept(&server);
-
         if (client_fd < 0)
         {
             perror("tcp_server_accept");
             continue;
         }
 
-        printf("New client connected, fd=%d\n", client_fd);
+        if (worker_start(client_fd) < 0)
+        {
+            perror("worker_start");
+            close(client_fd);
+            continue;
+        }
 
-        // close(client_fd);
+        printf("New client connected, fd=%d\n", client_fd);
     }
 
     tcp_server_stop(&server);

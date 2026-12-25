@@ -1,10 +1,14 @@
 #include "server.h"
 
 #include <unistd.h>
+#include <errno.h>
+#include <sys/types.h>
+#include <sys/socket.h>
+#include <netinet/in.h>
 
-int tcp_server_init(tcp_server_t *server, uint16_t port, int max_pconn)
+int tcp_server_init(tcp_server_t *const server, const uint16_t port, const int max_pconn)
 {
-    if (!server)
+    if (!server || port == 0 || max_pconn <= 0)
     {
         errno = EINVAL;
         return -1;
@@ -17,7 +21,7 @@ int tcp_server_init(tcp_server_t *server, uint16_t port, int max_pconn)
     return 0;
 }
 
-int tcp_server_start(tcp_server_t *server)
+int tcp_server_start(tcp_server_t *const server)
 {
     int errno_val = 0;
 
@@ -64,7 +68,7 @@ FAIL:
     return -1;
 }
 
-int tcp_server_accept(tcp_server_t *server)
+int tcp_server_accept(tcp_server_t *const server)
 {
     if (!server)
     {
@@ -88,7 +92,7 @@ int tcp_server_accept(tcp_server_t *server)
     return client_fd;
 }
 
-void tcp_server_stop(tcp_server_t *server)
+void tcp_server_stop(tcp_server_t *const server)
 {
     if (!server)
     {
@@ -98,7 +102,7 @@ void tcp_server_stop(tcp_server_t *server)
 
     if (server->socket_fd >= 0)
     {
-        close(server->socket_fd);
+        close(server->socket_fd); // quiet error!!!
         server->socket_fd = -1;
     }
 }

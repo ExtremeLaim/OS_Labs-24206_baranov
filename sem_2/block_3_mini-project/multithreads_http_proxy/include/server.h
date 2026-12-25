@@ -3,16 +3,12 @@
 #define HTTP_PROXY_SERVER_H
 
 #include <stdint.h>
-#include <errno.h>
-#include <sys/types.h>
-#include <sys/socket.h>
 #include <netinet/in.h>
-#include <unistd.h>
 
 /*
  * TCP server configuration and state.
  */
-typedef struct tcpServer
+typedef struct TcpServer_
 {
     int socket_fd; // Server socket descriptor
     uint16_t port; // Listening port
@@ -23,8 +19,8 @@ typedef struct tcpServer
  * Initialize the server structure.
  *
  * Returns:
- *   0  - success
- *  -1  - error
+ *   0 - success
+ *  -1 - error
  */
 int tcp_server_init(tcp_server_t *server, uint16_t port, int max_pconn);
 
@@ -32,8 +28,8 @@ int tcp_server_init(tcp_server_t *server, uint16_t port, int max_pconn);
  * Create, configure and bind the server socket.
  *
  * Returns:
- *   0  - success
- *  -1  - error
+ *   0 - success
+ *  -1 - error
  */
 int tcp_server_start(tcp_server_t *server);
 
