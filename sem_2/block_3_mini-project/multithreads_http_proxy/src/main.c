@@ -8,6 +8,7 @@
 
 #include "server.h"
 #include "worker.h"
+#include "accept_error.h"
 
 #define SERVER_PORT 8080
 #define SERVER_MAXCONN 100
@@ -89,11 +90,24 @@ int main(int argc, char *argv[])
         int client_fd = tcp_server_accept(&server);
         if (client_fd < 0)
         {
-            if (errno == EINTR && shutdown_req)
+            int err = errno;
+
+            if (err == EINTR && shutdown_req)
                 break;
 
-            perror("tcp_server_accept");
-            continue;
+            if (check_accept_error(err) == ACCEPT_ERROR_RETRY)
+            {
+                errno = err;
+                perror("temporary accept error");
+
+                usleep(100);
+                continue;
+            }
+
+            errno = err;
+            perror("fatal accept error");
+
+            break;
         }
 
         if (worker_start(client_fd) < 0)
