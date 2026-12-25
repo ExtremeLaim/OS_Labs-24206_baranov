@@ -84,10 +84,7 @@ int tcp_server_accept(tcp_server_t *const server)
 
     int client_fd;
 
-    do
-    {
-        client_fd = accept(server->socket_fd, NULL, NULL);
-    } while (client_fd < 0 && errno == EINTR);
+    client_fd = accept(server->socket_fd, NULL, NULL);
 
     return client_fd;
 }

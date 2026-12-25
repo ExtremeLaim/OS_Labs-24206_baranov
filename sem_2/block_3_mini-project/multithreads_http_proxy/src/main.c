@@ -4,6 +4,7 @@
 #include <arpa/inet.h>
 #include <errno.h>
 #include <limits.h>
+#include <signal.h>
 
 #include "server.h"
 #include "worker.h"
@@ -13,8 +14,25 @@
 #define MIN_PORTNUMBER 1
 #define MAX_PORTNUMBER 65535
 
+static volatile sig_atomic_t shutdown_req = 0;
+
+static void handle_signal(int signo)
+{
+    (void)signo;
+    shutdown_req = 1;
+}
+
 int main(int argc, char *argv[])
 {
+    struct sigaction sa = {0};
+
+    sa.sa_handler = handle_signal;
+    sigemptyset(&sa.sa_mask);
+    sa.sa_flags = 0;
+
+    sigaction(SIGINT, &sa, NULL);
+    sigaction(SIGTERM, &sa, NULL);
+
     uint16_t s_port = SERVER_PORT;
     uint32_t max_pconn = SERVER_MAXCONN;
 
@@ -71,6 +89,9 @@ int main(int argc, char *argv[])
         int client_fd = tcp_server_accept(&server);
         if (client_fd < 0)
         {
+            if (errno == EINTR && shutdown_req)
+                break;
+
             perror("tcp_server_accept");
             continue;
         }
