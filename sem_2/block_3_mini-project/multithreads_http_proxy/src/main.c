@@ -5,40 +5,31 @@
 #include <errno.h>
 #include <limits.h>
 #include <signal.h>
+#include <poll.h>
 
 #include "server.h"
 #include "worker.h"
 #include "accept_error.h"
 #include "cli.h"
+#include "shutdown_signal.h"
 
-#define SERVER_PORT 8080
-#define SERVER_MAXPENDINGCONN 100
-#define MIN_PORTNUMBER 1
-#define MAX_PORTNUMBER 65535
-#define MAX_CONNECTIONS 32
-
-static volatile sig_atomic_t shutdown_req = 0;
-
-static void handle_signal(int signo)
-{
-    (void)signo;
-    shutdown_req = 1;
-}
+#define ACCEPT_TIMEWAIT_MS 100 // 100 miliseconds
 
 int main(int argc, char *argv[])
 {
     server_config_t serv_config;
     if (config_parse(&serv_config, argc, argv) < 0)
+    {
+        perror("config_parse");
         return EXIT_FAILURE;
+    }
 
-    struct sigaction sa = {0};
-
-    sa.sa_handler = handle_signal;
-    sigemptyset(&sa.sa_mask);
-    sa.sa_flags = 0;
-
-    sigaction(SIGINT, &sa, NULL);
-    sigaction(SIGTERM, &sa, NULL);
+    shutdown_signal_t sig;
+    if (shutdown_signal_block(&sig) < 0)
+    {
+        perror("shutdown_signal_block");
+        return EXIT_FAILURE;
+    }
 
     tcp_server_t server;
 
@@ -54,28 +45,48 @@ int main(int argc, char *argv[])
         return EXIT_FAILURE;
     }
 
-    printf("Server listening on port %d\n", serv_config.port);
+    if (shutdown_signal_start(&sig) < 0)
+    {
+        perror("shutdown_signal_start");
+        return EXIT_FAILURE;
+    }
+
+    printf("Server listening on port %u\n (max workers: %zu)", (unsigned)serv_config.port, serv_config.max_workers);
+
+    struct pollfd fds[1] = {
+        {.fd = shutdown_signal_read_fd(&sig), .events = POLLIN},
+    };
 
     while (1)
     {
+        if (poll(fds, 1, 10) < 0) // ВРЕМЕННАЯ хуйня !!!
+        {
+            if (errno == EINTR)
+                continue;
+
+            perror("poll");
+            return EXIT_FAILURE;
+        }
+
         int client_fd = tcp_server_accept(&server);
         if (client_fd < 0)
         {
             int err = errno;
             const accept_error_t kind = check_accept_error(errno);
 
-            if (kind == ACCEPT_ERROR_RETRY)
-                continue;
-
             perror("server accept");
 
             if (kind == ACCEPT_ERROR_FATAL)
                 break;
 
-            if (err == EINTR && shutdown_req)
-                break;
+            if (kind == ACCEPT_ERROR_RETRY)
+                continue;
 
-            usleep(100);
+            if (poll(fds, 1, ACCEPT_TIMEWAIT_MS) > 0)
+            {
+                perror("poll server accept");
+                break;
+            }
 
             continue;
         }
@@ -91,6 +102,7 @@ int main(int argc, char *argv[])
     }
 
     tcp_server_stop(&server);
+    shutdown_signal_stop(&sig);
 
     return EXIT_SUCCESS;
 }
