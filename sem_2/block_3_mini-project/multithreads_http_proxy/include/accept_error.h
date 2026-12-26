@@ -4,6 +4,7 @@
 typedef enum AcceptError_
 {
     ACCEPT_ERROR_RETRY,
+    ACCEPT_ERROR_WAITRET,
     ACCEPT_ERROR_FATAL
 } accept_error_t;
 

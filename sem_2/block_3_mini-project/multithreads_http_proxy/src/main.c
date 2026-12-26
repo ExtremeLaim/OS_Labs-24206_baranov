@@ -11,9 +11,10 @@
 #include "accept_error.h"
 
 #define SERVER_PORT 8080
-#define SERVER_MAXCONN 100
+#define SERVER_MAXPENDINGCONN 100
 #define MIN_PORTNUMBER 1
 #define MAX_PORTNUMBER 65535
+#define MAX_CONNECTIONS 32
 
 static volatile sig_atomic_t shutdown_req = 0;
 
@@ -35,7 +36,7 @@ int main(int argc, char *argv[])
     sigaction(SIGTERM, &sa, NULL);
 
     uint16_t s_port = SERVER_PORT;
-    uint32_t max_pconn = SERVER_MAXCONN;
+    uint32_t max_pconn = SERVER_MAXPENDINGCONN;
 
     if (argc > 3)
     {
@@ -91,23 +92,22 @@ int main(int argc, char *argv[])
         if (client_fd < 0)
         {
             int err = errno;
+            const accept_error_t kind = check_accept_error(errno);
+
+            if (kind == ACCEPT_ERROR_RETRY)
+                continue;
+
+            perror("server accept");
+
+            if (kind == ACCEPT_ERROR_FATAL)
+                break;
 
             if (err == EINTR && shutdown_req)
                 break;
 
-            if (check_accept_error(err) == ACCEPT_ERROR_RETRY)
-            {
-                errno = err;
-                perror("temporary accept error");
+            usleep(100);
 
-                usleep(100);
-                continue;
-            }
-
-            errno = err;
-            perror("fatal accept error");
-
-            break;
+            continue;
         }
 
         if (worker_start(client_fd) < 0)
