@@ -25,7 +25,7 @@ static int parse_number(const char *str, long min, long max, long *out)
     return 0;
 }
 
-int config_parse(server_config_t *config, int argc, char *argv[])
+int args_parse(server_config_t *config, int argc, char *argv[])
 {
     long port = SERVER_PORT;
     long max_pconn = SERVER_MAXPENDINGCONN;
@@ -57,7 +57,7 @@ int config_parse(server_config_t *config, int argc, char *argv[])
 
     config->port = (uint16_t)port;
     config->max_pconn = (int)max_pconn;
-    config->max_workers = (size_t)max_workers;
+    config->max_workers = (unsigned int)max_workers;
 
     return 0;
 }

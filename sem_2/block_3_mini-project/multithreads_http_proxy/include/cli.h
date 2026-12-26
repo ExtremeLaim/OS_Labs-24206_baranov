@@ -7,7 +7,7 @@ typedef struct ServerConfig_
 {
     uint16_t port;
     int max_pconn;
-    size_t max_workers;
+    unsigned int max_workers;
 } server_config_t;
 
 int args_parse(server_config_t *config, int argc, char *argv[]);

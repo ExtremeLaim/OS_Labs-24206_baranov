@@ -9,9 +9,9 @@
  */
 typedef struct TcpServer_
 {
-    int socket_fd; // Server socket descriptor
-    uint16_t port; // Listening port
-    int max_pconn; // Maximum pending connections
+    int socket_fd;          // Server socket descriptor
+    uint16_t port;          // Listening port
+    unsigned int max_pconn; // Maximum pending connections
 } tcp_server_t;
 
 /*
@@ -21,7 +21,7 @@ typedef struct TcpServer_
  *   0 - success
  *  -1 - error
  */
-int tcp_server_init(tcp_server_t *server, uint16_t port, int max_pconn);
+int tcp_server_init(tcp_server_t *server, uint16_t port, unsigned int max_pconn);
 
 /*
  * Create, configure and bind the server socket.

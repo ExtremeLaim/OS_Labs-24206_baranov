@@ -6,7 +6,7 @@
 #include <sys/socket.h>
 #include <netinet/in.h>
 
-int tcp_server_init(tcp_server_t *const server, const uint16_t port, const int max_pconn)
+int tcp_server_init(tcp_server_t *const server, const uint16_t port, const unsigned int max_pconn)
 {
     if (!server || port == 0 || max_pconn <= 0)
     {

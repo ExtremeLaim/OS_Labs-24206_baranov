@@ -1,17 +1,22 @@
 #include "shutdown_signal.h"
 
-#include <stdio.h>
 #include <errno.h>
+#include <stdio.h>
+#include <string.h>
+#include <unistd.h>
 
 static void *signal_thread(void *arg)
 {
     shutdown_signal_t *sig = arg;
+    int signo;
 
-    int err = sigwait(&sig->signals, NULL);
+    int err = sigwait(&sig->signals, &signo);
     if (err)
     {
-        fprintf(stderr, "sigwait: %s\n", strerror(err));
+        perror("sigwait");
     }
+
+    worker_manager_shutdown(sig->manager);
 
     const char byte = 0;
     for (;;)
@@ -50,7 +55,7 @@ int shutdown_signal_block(shutdown_signal_t *sig)
     return 0;
 }
 
-int shutdown_signal_start(shutdown_signal_t *sig)
+int shutdown_signal_start(shutdown_signal_t *sig, worker_manager_t *manager)
 {
     if (!sig)
     {
@@ -60,6 +65,8 @@ int shutdown_signal_start(shutdown_signal_t *sig)
 
     if (pipe(sig->stop_pipe) < 0)
         return -1;
+
+    sig->manager = manager;
 
     int err = pthread_create(&sig->thread, NULL, signal_thread, sig);
     if (err)
@@ -84,7 +91,7 @@ int shutdown_signal_read_fd(const shutdown_signal_t *sig)
     return sig->stop_pipe[0];
 }
 
-void shutdown_signal_stop(shutdown_signal_t *sig)
+int shutdown_signal_stop(shutdown_signal_t *sig)
 {
     int err;
     if (!sig)
@@ -93,13 +100,13 @@ void shutdown_signal_stop(shutdown_signal_t *sig)
         goto FAIL;
     }
 
-    err = pthread_kill(&sig->thread, SIGTERM);
+    err = pthread_kill(sig->thread, SIGTERM);
     if (err)
     {
         goto FAIL;
     }
 
-    err = pthread_join(&sig->thread, NULL);
+    err = pthread_join(sig->thread, NULL);
     if (err)
     {
         close(sig->stop_pipe[0]);
@@ -109,6 +116,8 @@ void shutdown_signal_stop(shutdown_signal_t *sig)
 
     close(sig->stop_pipe[0]);
     close(sig->stop_pipe[1]);
+
+    return 0;
 
 FAIL:
     errno = err;
