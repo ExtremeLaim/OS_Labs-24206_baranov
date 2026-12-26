@@ -1,5 +1,6 @@
 #include "acceptor.h"
 #include "accept_error.h"
+#include "debugger.h"
 
 #include <errno.h>
 #include <poll.h>
@@ -28,13 +29,24 @@ int accept_loop(tcp_server_t *server, worker_manager_t *manager, int stop_fd)
             return -1;
         }
 
-        if (fds[0].revents)
+        if (fds[0].revents & POLLIN)
             return 0;
+
+        if (fds[0].revents)
+        {
+            errno = EIO; // the stop pipe is broken
+            return -1;
+        }
 
         int client_fd = tcp_server_accept(server);
         if (client_fd < 0)
         {
-            const accept_error_t kind = check_accept_error(errno);
+            const int err = errno;
+            const accept_error_t kind = check_accept_error(err);
+
+            // Nothing to accept on a non-blocking socket is not an error
+            if (err == EAGAIN || err == EWOULDBLOCK)
+                continue;
 
             perror("server accept");
 
@@ -64,6 +76,6 @@ int accept_loop(tcp_server_t *server, worker_manager_t *manager, int stop_fd)
             continue;
         }
 
-        printf("New client connected, fd=%d\n", client_fd);
+        DBG_LOG("acceptor", "New client connected, fd=%d\n", client_fd);
     }
 }

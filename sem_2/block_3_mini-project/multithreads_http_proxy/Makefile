@@ -1,7 +1,7 @@
 CC = gcc
 
-CFLAGS = -Wall -Wextra -Wpedantic -std=c11 -Iinclude -O2 -pthread
-LDFLAGS =
+CFLAGS = -Wall -Wextra -Wpedantic -std=c11 -D_DEFAULT_SOURCE -Iinclude -O2 -pthread -DDEBUG -D_GNU_SOURCE # -fsanitize=thread -g -fno-omit-frame-pointer
+LDFLAGS = # -fsanitize=thread
 LDLIBS = -pthread
 
 TARGET = http-proxy

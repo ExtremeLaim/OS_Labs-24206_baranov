@@ -11,6 +11,14 @@ accept_error_t check_accept_error(const int err)
     {
     case EINTR:
     case ECONNABORTED:
+    case ENETDOWN:
+    case EPROTO:
+    case ENOPROTOOPT:
+    case EHOSTDOWN:
+    case ENONET:
+    case EHOSTUNREACH:
+    case EOPNOTSUPP:
+    case ENETUNREACH:
         return ACCEPT_ERROR_RETRY;
 
     case ENOBUFS:

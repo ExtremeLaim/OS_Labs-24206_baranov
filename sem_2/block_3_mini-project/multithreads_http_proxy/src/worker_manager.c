@@ -66,7 +66,7 @@ static worker_slot_t *find_free_slot(worker_manager_t *manager)
 
 int worker_manager_init(worker_manager_t *manager, size_t max_workers)
 {
-    if (!manager || max_workers <= 0)
+    if (!manager || max_workers == 0)
     {
         errno = EINVAL;
         return -1;
@@ -133,7 +133,7 @@ int worker_manager_acquire(worker_manager_t *manager)
 
 int worker_manager_start(worker_manager_t *manager, int client_fd)
 {
-    if (!manager || client_fd <= 0)
+    if (!manager || client_fd < 0)
     {
         errno = EINVAL;
         return -1;
@@ -180,6 +180,8 @@ int worker_manager_shutdown(worker_manager_t *manager)
         return -1;
     }
 
+    int first_error = 0;
+
     pthread_mutex_lock(&manager->lock);
 
     manager->stopping = 1;
@@ -191,17 +193,18 @@ int worker_manager_shutdown(worker_manager_t *manager)
         if (slot->state != WORKER_RUNNING)
             continue;
 
-        if (shutdown(slot->client_fd, SHUT_RDWR) < 0)
-        {
-            if (errno == ENOTCONN)
-                continue;
-
-            return -1;
-        }
+        if (shutdown(slot->client_fd, SHUT_RDWR) < 0 && errno != ENOTCONN && !first_error)
+            first_error = errno;
     }
 
     pthread_cond_broadcast(&manager->slot_released);
     pthread_mutex_unlock(&manager->lock);
+
+    if (first_error)
+    {
+        errno = first_error;
+        return -1;
+    }
 
     return 0;
 }
@@ -224,7 +227,8 @@ void worker_manager_wait(worker_manager_t *manager)
             pthread_cond_wait(&manager->slot_released, &manager->lock);
 
         if (slot->state == WORKER_DONE)
-            join_slot(slot);
+            if (join_slot(slot) < 0)
+                perror("pthread_join");
     }
 
     pthread_mutex_unlock(&manager->lock);
@@ -232,16 +236,11 @@ void worker_manager_wait(worker_manager_t *manager)
 
 void worker_manager_destroy(worker_manager_t *manager)
 {
-    if (!manager || !manager->stopping)
-    {
-        errno = EINVAL;
+    if (!manager || !manager->slots)
         return;
-    }
 
     pthread_cond_destroy(&manager->slot_released);
     pthread_mutex_destroy(&manager->lock);
     free(manager->slots);
     manager->slots = NULL;
-
-    return;
 }

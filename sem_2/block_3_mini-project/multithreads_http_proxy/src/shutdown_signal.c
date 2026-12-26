@@ -13,6 +13,7 @@ static void *signal_thread(void *arg)
     int err = sigwait(&sig->signals, &signo);
     if (err)
     {
+        errno = err;
         perror("sigwait");
     }
 
@@ -25,9 +26,8 @@ static void *signal_thread(void *arg)
         {
             if (errno == EINTR)
                 continue;
-
-            break;
         }
+        break;
     }
 
     return NULL;
@@ -101,18 +101,11 @@ int shutdown_signal_stop(shutdown_signal_t *sig)
     }
 
     err = pthread_kill(sig->thread, SIGTERM);
-    if (err)
-    {
-        goto FAIL;
-    }
+    if (err == 0 || err == ESRCH)
+        err = pthread_join(sig->thread, NULL);
 
-    err = pthread_join(sig->thread, NULL);
     if (err)
-    {
-        close(sig->stop_pipe[0]);
-        close(sig->stop_pipe[1]);
         goto FAIL;
-    }
 
     close(sig->stop_pipe[0]);
     close(sig->stop_pipe[1]);

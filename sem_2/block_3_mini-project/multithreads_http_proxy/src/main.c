@@ -1,6 +1,8 @@
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 
+#include "debugger.h"
 #include "server.h"
 #include "cli.h"
 #include "shutdown_signal.h"
@@ -10,10 +12,7 @@ int main(int argc, char *argv[])
 {
     server_config_t serv_config;
     if (args_parse(&serv_config, argc, argv) < 0)
-    {
-        perror("args_parse");
         return EXIT_FAILURE;
-    }
 
     shutdown_signal_t sig;
     if (shutdown_signal_block(&sig) < 0)
@@ -34,7 +33,7 @@ int main(int argc, char *argv[])
     if (tcp_server_start(&server) < 0)
     {
         perror("tcp_server_start");
-        goto DESTROY_MANAGER;
+        return EXIT_FAILURE;
     }
 
     worker_manager_t manager;
@@ -51,21 +50,34 @@ int main(int argc, char *argv[])
         goto DESTROY_MANAGER;
     }
 
-    printf("Server listening on port %u\n (max workers: %u)", (unsigned)serv_config.port, serv_config.max_workers);
-    fflush(stdin);
+    DBG_LOG("main", "Server listening on port %u (max workers: %u)", (unsigned)serv_config.port, serv_config.max_workers);
+    fflush(stdout);
 
     if (accept_loop(&server, &manager, shutdown_signal_read_fd(&sig)) == 0)
         status = EXIT_SUCCESS;
+    else
+        perror("accept_loop");
 
-    printf("Shutting down...\n");
+    DBG_LOG("main", "Shutting down...");
 
     tcp_server_stop(&server);
-    shutdown_signal_stop(&sig);
 
-    worker_manager_shutdown(&manager);
+    DBG_LOG("main", "Server socket stopped");
+
+    if (shutdown_signal_stop(&sig) < 0)
+    {
+        perror("shutdown_signal_stop");
+        status = EXIT_FAILURE;
+    }
+
+    DBG_LOG("main", "Signal handler thread stopped");
+
+    if (worker_manager_shutdown(&manager) < 0)
+        perror("worker_manager_shutdown");
+
     worker_manager_wait(&manager);
 
-    printf("All workers stopped\n");
+    DBG_LOG("main", "All workers stopped");
 
 DESTROY_MANAGER:
     worker_manager_destroy(&manager);
