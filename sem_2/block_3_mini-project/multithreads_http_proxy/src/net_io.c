@@ -1,0 +1,84 @@
+#include "net_io.h"
+
+#include <errno.h>
+#include <poll.h>
+#include <sys/socket.h>
+#include <time.h>
+
+long long net_now_ms(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+
+    return (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+int net_wait(const int fd, const short events, const long long deadline)
+{
+    for (;;)
+    {
+        const long long left = deadline - net_now_ms();
+        if (left <= 0)
+        {
+            errno = ETIMEDOUT;
+            return -1;
+        }
+
+        struct pollfd fds[1] = {
+            {.fd = fd, .events = events},
+        };
+
+        const int ready = poll(fds, 1, (int)left);
+        if (ready < 0 && errno != EINTR)
+            return -1;
+
+        if (ready <= 0)
+            continue;
+
+        if (fds[0].revents)
+        {
+            errno = ECANCELED;
+            return -1;
+        }
+
+        return 0;
+    }
+}
+
+ssize_t net_recv(const int fd, char *buf, const size_t size, const long long deadline)
+{
+    for (;;)
+    {
+        if (net_wait(fd, POLLIN, deadline) < 0)
+            return -1;
+
+        const ssize_t received = recv(fd, buf, size, MSG_DONTWAIT);
+        if (received >= 0 || (errno != EINTR && errno != EAGAIN && errno != EWOULDBLOCK))
+            return received;
+    }
+}
+
+static int net_send_all(const int fd, const char *data, size_t len)
+{
+    const char *pos = data;
+
+    while (len > 0)
+    {
+        if (net_wait(fd, POLLOUT, net_now_ms() + 10) < 0)
+            return -1;
+
+        const ssize_t sent = send(fd, pos, len, MSG_NOSIGNAL); // EPIPE
+        if (sent < 0)
+        {
+            if (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK)
+                continue;
+
+            return -1;
+        }
+
+        pos += sent;
+        len -= (size_t)sent;
+    }
+
+    return 0;
+}

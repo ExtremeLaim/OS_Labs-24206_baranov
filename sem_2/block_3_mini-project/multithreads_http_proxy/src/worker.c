@@ -1,5 +1,6 @@
 #include "worker.h"
 #include "http_parser.h"
+#include "net_io.h"
 
 #include <errno.h>
 #include <poll.h>
@@ -15,64 +16,6 @@
 #define SEND_TIMEOUT_SEC 30
 #define LINGER_TIMEOUT_MS 1000
 #define RESPONSE_SIZE 2048
-
-static long long now_ms(void)
-{
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-
-    return (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
-}
-
-static ssize_t recv_until(const int fd, char *buf, const size_t size, const long long deadline)
-{
-    for (;;)
-    {
-        const long long left = deadline - now_ms();
-        if (left <= 0)
-        {
-            errno = ETIMEDOUT;
-            return -1;
-        }
-
-        struct pollfd pfd = {.fd = fd, .events = POLLIN};
-        const int ready = poll(&pfd, 1, (int)left);
-        if (ready < 0)
-        {
-            if (errno == EINTR)
-                continue;
-
-            return -1;
-        }
-
-        if (ready <= 0)
-            continue;
-
-        const ssize_t received = recv(fd, buf, size, 0);
-        if (received >= 0 || errno != EINTR)
-            return received;
-    }
-}
-
-static int send_all(const int fd, const char *data, size_t len)
-{
-    while (len > 0)
-    {
-        const ssize_t sent = send(fd, data, len, MSG_NOSIGNAL); // EPIPE
-        if (sent < 0)
-        {
-            if (errno == EINTR)
-                continue;
-
-            return -1;
-        }
-
-        data += sent;
-        len -= (size_t)sent;
-    }
-
-    return 0;
-}
 
 static int send_response(const int fd, const char *status, const char *body, const int has_body)
 {
@@ -94,7 +37,7 @@ static int send_response(const int fd, const char *status, const char *body, con
         return -1;
     }
 
-    return send_all(fd, response, (size_t)len);
+    return net_send_all(fd, response, (size_t)len);
 }
 
 static void drain_input(const int fd)
@@ -105,7 +48,7 @@ static void drain_input(const int fd)
     if (shutdown(fd, SHUT_WR) < 0)
         return;
 
-    while (recv_until(fd, buf, sizeof(buf), deadline) > 0)
+    while (net_recv(fd, buf, sizeof(buf), deadline) > 0)
     {
     }
 }
@@ -156,12 +99,12 @@ int worker_serve(const int client_fd)
         return -1;
 
     http_request_t req;
-    const long long deadline = now_ms() + REQUEST_TIMEOUT_MS;
+    const long long deadline = net_now_ms() + REQUEST_TIMEOUT_MS;
     int status = -1;
 
     for (;;)
     {
-        const ssize_t received = recv_until(client_fd, buf + length, capacity - length, deadline);
+        const ssize_t received = net_recv(client_fd, buf + length, capacity - length, deadline);
 
         if (received < 0)
         {
