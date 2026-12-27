@@ -1,5 +1,6 @@
 #include "worker_manager.h"
 #include "worker.h"
+#include "debugger.h"
 
 #include <errno.h>
 #include <stdio.h>
@@ -13,13 +14,10 @@ static void *client_thread(void *arg)
     worker_slot_t *slot = arg;
     worker_manager_t *manager = slot->manager;
 
-    if (worker_serve(slot->client_fd, manager->stop_fd) < 0)
-    {
-        perror("worker_serve");
-    }
+    (void)worker_serve(slot->client_fd, manager->stop_fd);
 
     pthread_mutex_lock(&manager->lock);
-    close(slot->client_fd); // nothing useful to do if it fails
+    close(slot->client_fd); // похуй
     slot->client_fd = -1;
     slot->state = WORKER_DONE;
     pthread_cond_broadcast(&manager->slot_released);
@@ -116,6 +114,9 @@ int worker_manager_acquire(worker_manager_t *manager)
 
     pthread_mutex_lock(&manager->lock);
 
+    if (!manager->stopping && !find_free_slot(manager))
+        DBG_WARN("manager", "All %zu workers are busy, new clients wait in the pending", manager->max_workers);
+
     while (!manager->stopping && !find_free_slot(manager))
         pthread_cond_wait(&manager->slot_released, &manager->lock);
 
@@ -185,6 +186,9 @@ int worker_manager_shutdown(worker_manager_t *manager)
 
     pthread_mutex_lock(&manager->lock);
 
+    const int first_call = !manager->stopping;
+    size_t interrupted = 0;
+
     manager->stopping = 1;
 
     for (size_t i = 0; i < manager->max_workers; ++i)
@@ -194,12 +198,17 @@ int worker_manager_shutdown(worker_manager_t *manager)
         if (slot->state != WORKER_RUNNING)
             continue;
 
+        ++interrupted;
+
         if (shutdown(slot->client_fd, SHUT_RD) < 0 && errno != ENOTCONN && !first_error)
             first_error = errno;
     }
 
     pthread_cond_broadcast(&manager->slot_released);
     pthread_mutex_unlock(&manager->lock);
+
+    if (first_call)
+        DBG_LOG("manager", "Interrupting %zu active connection(s)", interrupted);
 
     if (first_error)
     {

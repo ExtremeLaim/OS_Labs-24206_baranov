@@ -1,4 +1,5 @@
 #include "shutdown_signal.h"
+#include "debugger.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -16,6 +17,11 @@ static void *signal_thread(void *arg)
     {
         errno = err;
         perror("sigwait");
+    }
+
+    else
+    {
+        DBG_LOG("signal", "Received signal %d, stopping", signo);
     }
 
     const char byte = 0;

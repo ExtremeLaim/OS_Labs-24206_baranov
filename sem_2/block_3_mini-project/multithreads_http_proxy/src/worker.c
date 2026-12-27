@@ -3,8 +3,10 @@
 #include "net_io.h"
 #include "forward.h"
 #include "client.h"
+#include "debugger.h"
 
 #include <errno.h>
+#include <netdb.h>
 #include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -22,6 +24,35 @@
 #define RELAY_BUF_SIZE 16384
 #define RESPONSE_SIZE 2048
 #define HOST_SIZE 256
+#define PEER_SIZE (NI_MAXHOST + 16)
+#define ERRTEXT_SIZE 128
+
+static _Thread_local char peer[PEER_SIZE];
+static _Thread_local size_t relayed;
+
+#define ERRTEXT(err) strerror_r((err), (char[ERRTEXT_SIZE]){0}, ERRTEXT_SIZE)
+
+static void set_peer(const int fd)
+{
+    struct sockaddr_storage addr;
+    socklen_t len = sizeof(addr);
+    char host[NI_MAXHOST];
+    char port[8];
+
+    if (getpeername(fd, (struct sockaddr *)&addr, &len) == 0 &&
+        getnameinfo((struct sockaddr *)&addr, len, host, sizeof(host), port, sizeof(port), NI_NUMERICHOST | NI_NUMERICSERV) == 0)
+        snprintf(peer, sizeof(peer), "%s:%s", host, port);
+    else
+        snprintf(peer, sizeof(peer), "unknown");
+}
+
+static void log_upstream_status(const char *data, const size_t len)
+{
+    if (len >= 12 && memcmp(data, "HTTP/1.", 7) == 0 && strspn((char[4]){data[9], data[10], data[11]}, "0123456789") == 3)
+        DBG_LOG("worker", "%s: upstream status %.3s", peer, data + 9);
+    else
+        DBG_WARN("worker", "%s: upstream response has no recognizable status line", peer);
+}
 
 static int send_response(const int fd, const int stop_fd, const char *status)
 {
@@ -33,6 +64,8 @@ static int send_response(const int fd, const int stop_fd, const char *status)
                              "Connection: close\r\n"
                              "\r\n",
                              status);
+
+    DBG_WARN("worker", "%s: proxy replies %s", peer, status);
 
     if (len < 0 || (size_t)len >= sizeof(response))
     {
@@ -99,6 +132,7 @@ static int exchange(const int client_fd, const int upstream_fd, const int stop_f
     int sending = 1;
     int upload_failed = 0;
     int started = 0;
+    int closed_early = 0;
     long long deadline = net_now_ms() + IDLE_TIMEOUT_MS;
 
     for (;;)
@@ -125,6 +159,7 @@ static int exchange(const int client_fd, const int upstream_fd, const int stop_f
             {
                 sending = 0;
                 upload_failed = 1;
+                DBG_WARN("worker", "%s: upstream stopped reading the request: %s", peer, ERRTEXT(errno));
             }
         }
 
@@ -134,9 +169,22 @@ static int exchange(const int client_fd, const int upstream_fd, const int stop_f
         const ssize_t received = recv(upstream_fd, buf, sizeof(buf), MSG_DONTWAIT);
         if (received > 0)
         {
+            if (!started)
+                log_upstream_status(buf, (size_t)received);
+
             started = 1;
             if (net_send_all(client_fd, buf, (size_t)received, stop_fd, IDLE_TIMEOUT_MS) < 0)
-                break;
+            {
+                if (errno != ECANCELED)
+                    DBG_WARN("worker", "%s: client disconnected during the response: %s", peer, ERRTEXT(errno));
+
+                const int send_err = errno;
+                abort_on_close(client_fd);
+                errno = send_err;
+                return -1;
+            }
+
+            relayed += (size_t)received;
 
             deadline = net_now_ms() + IDLE_TIMEOUT_MS;
             continue;
@@ -147,6 +195,7 @@ static int exchange(const int client_fd, const int upstream_fd, const int stop_f
 
         if (received == 0)
         {
+            closed_early = 1;
             errno = ECONNRESET;
             break;
         }
@@ -156,6 +205,9 @@ static int exchange(const int client_fd, const int upstream_fd, const int stop_f
     }
 
     const int err = errno;
+
+    if (err != ECANCELED)
+        DBG_WARN("worker", "%s: upstream failed %s the response: %s", peer, started ? "during" : "before", closed_early ? "connection closed" : ERRTEXT(err));
 
     if (started)
         abort_on_close(client_fd);
@@ -180,6 +232,13 @@ static int handle_request(const int client_fd, const int stop_fd, const http_req
     memcpy(host, target.host.ptr, target.host.len);
     host[target.host.len] = '\0';
 
+    const char *query = memchr(target.path.ptr, '?', target.path.len);
+    const size_t path_len = query ? (size_t)(query - target.path.ptr) : target.path.len;
+
+    DBG_LOG("worker", "%s: %.*s %s:%u%.*s%s (body %zu bytes)", peer,
+            (int)req->method.len, req->method.ptr, host, (unsigned)target.port,
+            (int)path_len, target.path.ptr, query ? "?..." : "", req->body.len);
+
     char head[FORWARD_HEAD_SIZE];
     const int head_len = forward_build_head(req, &target, "http-proxy", head, sizeof(head));
     if (head_len < 0)
@@ -190,6 +249,8 @@ static int handle_request(const int client_fd, const int stop_fd, const http_req
     {
         if (errno == ECANCELED)
             return -1;
+
+        DBG_WARN("worker", "%s: cannot connect to %s:%u: %s", peer, host, (unsigned)target.port, ERRTEXT(errno));
 
         return send_response(client_fd, stop_fd, errno == ETIMEDOUT ? "504 Gateway Timeout" : "502 Bad Gateway");
     }
@@ -211,6 +272,11 @@ int worker_serve(const int client_fd, const int stop_fd)
     if (!buf)
         return -1;
 
+    set_peer(client_fd);
+    relayed = 0;
+    DBG_LOG("worker", "%s: client connected", peer);
+
+    const long long started_at = net_now_ms();
     http_request_t req;
     const long long deadline = net_now_ms() + REQUEST_TIMEOUT_MS;
     int status = -1;
@@ -222,6 +288,9 @@ int worker_serve(const int client_fd, const int stop_fd)
 
         if (received < 0)
         {
+            if (errno != ECANCELED)
+                DBG_WARN("worker", "%s: cannot read the request: %s", peer, ERRTEXT(errno));
+
             if (errno == ETIMEDOUT)
                 status = send_response(client_fd, stop_fd, "408 Request Timeout");
             break;
@@ -229,6 +298,7 @@ int worker_serve(const int client_fd, const int stop_fd)
 
         if (received == 0)
         {
+            DBG_LOG("worker", "%s: client disconnected %s", peer, length == 0 ? "without sending a request" : "before the request was complete");
             status = 0;
             break;
         }
@@ -252,7 +322,6 @@ int worker_serve(const int client_fd, const int stop_fd)
             break;
         }
 
-        // Expect is not forwarded, so the proxy has to answer it itself
         if (!continue_sent && req.head_len > 0 && expects_continue(&req))
         {
             static const char reply[] = "HTTP/1.1 100 Continue\r\n\r\n";
@@ -279,7 +348,15 @@ int worker_serve(const int client_fd, const int stop_fd)
     }
 
     if (status < 0 && errno == ECANCELED)
+    {
+        DBG_LOG("worker", "%s: interrupted by server shutdown", peer);
         status = 0;
+    }
+
+    if (status < 0 && errno != EPIPE && errno != ECONNRESET && errno != ETIMEDOUT)
+        DBG_ERR("worker", "%s: connection failed: %s", peer, ERRTEXT(errno));
+
+    DBG_LOG("worker", "%s: connection closed, %zu response bytes relayed, %lld ms", peer, relayed, net_now_ms() - started_at);
 
     const int saved_errno = errno;
     free(buf);
