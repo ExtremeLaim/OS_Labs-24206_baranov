@@ -1,8 +1,8 @@
 #ifndef HTTP_PROXY_WORKERMANAGER_H
 #define HTTP_PROXY_WORKERMANAGER_H
 
-#include <semaphore.h>
 #include <pthread.h>
+#include <stddef.h>
 
 typedef enum WorkerState_
 {
@@ -30,6 +30,7 @@ typedef struct WorkerManager_
     size_t max_workers;
 
     int stopping;
+    int stop_fd;
 } worker_manager_t;
 
 int worker_manager_init(worker_manager_t *manager, size_t max_workers);

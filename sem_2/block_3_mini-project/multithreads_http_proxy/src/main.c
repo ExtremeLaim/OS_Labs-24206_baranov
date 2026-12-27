@@ -50,10 +50,12 @@ int main(int argc, char *argv[])
         goto DESTROY_MANAGER;
     }
 
+    manager.stop_fd = shutdown_signal_read_fd(&sig);
+
     DBG_LOG("main", "Server listening on port %u (max workers: %u)", (unsigned)serv_config.port, serv_config.max_workers);
     fflush(stdout);
 
-    if (accept_loop(&server, &manager, shutdown_signal_read_fd(&sig)) == 0)
+    if (accept_loop(&server, &manager, manager.stop_fd) == 0)
         status = EXIT_SUCCESS;
     else
         perror("accept_loop");
@@ -64,7 +66,8 @@ int main(int argc, char *argv[])
 
     DBG_LOG("main", "Server socket stopped");
 
-    if (shutdown_signal_stop(&sig) < 0)
+    const int signal_stopped = shutdown_signal_stop(&sig) == 0;
+    if (!signal_stopped)
     {
         perror("shutdown_signal_stop");
         status = EXIT_FAILURE;
@@ -78,6 +81,9 @@ int main(int argc, char *argv[])
     worker_manager_wait(&manager);
 
     DBG_LOG("main", "All workers stopped");
+
+    if (signal_stopped)
+        shutdown_signal_destroy(&sig);
 
 DESTROY_MANAGER:
     worker_manager_destroy(&manager);

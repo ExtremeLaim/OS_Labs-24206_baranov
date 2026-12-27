@@ -13,7 +13,7 @@ long long net_now_ms(void)
     return (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
 }
 
-int net_wait(const int fd, const short events, const long long deadline)
+int net_wait(const int fd, const short events, const int stop_fd, const long long deadline)
 {
     for (;;)
     {
@@ -24,11 +24,12 @@ int net_wait(const int fd, const short events, const long long deadline)
             return -1;
         }
 
-        struct pollfd fds[1] = {
+        struct pollfd fds[2] = {
+            {.fd = stop_fd, .events = POLLIN},
             {.fd = fd, .events = events},
         };
 
-        const int ready = poll(fds, 1, (int)left);
+        const int ready = poll(fds, 2, (int)left);
         if (ready < 0 && errno != EINTR)
             return -1;
 
@@ -45,11 +46,11 @@ int net_wait(const int fd, const short events, const long long deadline)
     }
 }
 
-ssize_t net_recv(const int fd, char *buf, const size_t size, const long long deadline)
+ssize_t net_recv(const int fd, void *buf, const size_t size, const int stop_fd, const long long deadline)
 {
     for (;;)
     {
-        if (net_wait(fd, POLLIN, deadline) < 0)
+        if (net_wait(fd, POLLIN, stop_fd, deadline) < 0)
             return -1;
 
         const ssize_t received = recv(fd, buf, size, MSG_DONTWAIT);
@@ -58,16 +59,16 @@ ssize_t net_recv(const int fd, char *buf, const size_t size, const long long dea
     }
 }
 
-static int net_send_all(const int fd, const char *data, size_t len)
+int net_send_all(const int fd, const void *data, size_t len, const int stop_fd, const int idle_ms)
 {
     const char *pos = data;
 
     while (len > 0)
     {
-        if (net_wait(fd, POLLOUT, net_now_ms() + 10) < 0)
+        if (net_wait(fd, POLLOUT, stop_fd, net_now_ms() + idle_ms) < 0)
             return -1;
 
-        const ssize_t sent = send(fd, pos, len, MSG_NOSIGNAL); // EPIPE
+        const ssize_t sent = send(fd, pos, len, MSG_NOSIGNAL | MSG_DONTWAIT); // EPIPE
         if (sent < 0)
         {
             if (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK)

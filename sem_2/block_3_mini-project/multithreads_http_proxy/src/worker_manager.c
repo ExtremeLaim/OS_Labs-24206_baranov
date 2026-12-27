@@ -13,13 +13,13 @@ static void *client_thread(void *arg)
     worker_slot_t *slot = arg;
     worker_manager_t *manager = slot->manager;
 
-    if (worker_serve(slot->client_fd) < 0)
+    if (worker_serve(slot->client_fd, manager->stop_fd) < 0)
     {
         perror("worker_serve");
     }
 
     pthread_mutex_lock(&manager->lock);
-    close(slot->client_fd); // похуй
+    close(slot->client_fd); // nothing useful to do if it fails
     slot->client_fd = -1;
     slot->state = WORKER_DONE;
     pthread_cond_broadcast(&manager->slot_released);
@@ -85,6 +85,7 @@ int worker_manager_init(worker_manager_t *manager, size_t max_workers)
 
     manager->max_workers = max_workers;
     manager->stopping = 0;
+    manager->stop_fd = -1;
 
     int err = pthread_mutex_init(&manager->lock, NULL);
     if (err)

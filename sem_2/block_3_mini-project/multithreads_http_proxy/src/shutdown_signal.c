@@ -71,8 +71,7 @@ int shutdown_signal_start(shutdown_signal_t *sig, worker_manager_t *manager)
     int err = pthread_create(&sig->thread, NULL, signal_thread, sig);
     if (err)
     {
-        close(sig->stop_pipe[0]);
-        close(sig->stop_pipe[1]);
+        shutdown_signal_destroy(sig);
         errno = err;
         return -1;
     }
@@ -107,12 +106,19 @@ int shutdown_signal_stop(shutdown_signal_t *sig)
     if (err)
         goto FAIL;
 
-    close(sig->stop_pipe[0]);
-    close(sig->stop_pipe[1]);
-
+    shutdown_signal_destroy(sig);
     return 0;
 
 FAIL:
     errno = err;
     return -1;
+}
+
+void shutdown_signal_destroy(shutdown_signal_t *sig)
+{
+    if (!sig)
+        return;
+
+    close(sig->stop_pipe[0]);
+    close(sig->stop_pipe[1]);
 }

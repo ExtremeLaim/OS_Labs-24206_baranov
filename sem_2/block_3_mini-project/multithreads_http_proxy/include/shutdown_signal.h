@@ -22,4 +22,6 @@ int shutdown_signal_read_fd(const shutdown_signal_t *sig);
 
 int shutdown_signal_stop(shutdown_signal_t *sig);
 
+void shutdown_signal_destroy(shutdown_signal_t *sig);
+
 #endif // HTTP_PROXY_SHUTDOWNSIGNAL_H

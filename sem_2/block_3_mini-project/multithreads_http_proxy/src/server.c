@@ -79,8 +79,6 @@ FAIL:
 
 int tcp_server_accept(tcp_server_t *const server)
 {
-    int err = 0;
-
     if (!server)
     {
         errno = EINVAL;
@@ -93,16 +91,7 @@ int tcp_server_accept(tcp_server_t *const server)
         return -1;
     }
 
-    int client_fd;
-
-    client_fd = accept(server->socket_fd, NULL, NULL);
-
-    return client_fd;
-FAIL:
-    err = errno;
-    close(client_fd);
-    errno = err;
-    return -1;
+    return accept(server->socket_fd, NULL, NULL);
 }
 
 void tcp_server_stop(tcp_server_t *const server)
