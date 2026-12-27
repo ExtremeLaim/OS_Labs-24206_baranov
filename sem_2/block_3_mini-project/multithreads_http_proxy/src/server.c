@@ -1,6 +1,5 @@
 #include "server.h"
 
-#include <fcntl.h>
 #include <unistd.h>
 #include <errno.h>
 #include <sys/types.h>
@@ -40,7 +39,7 @@ int tcp_server_start(tcp_server_t *const server)
         return -1;
     }
 
-    int tmp_serv_fd = socket(AF_INET, SOCK_STREAM, 0);
+    int tmp_serv_fd = socket(AF_INET, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
     if (tmp_serv_fd < 0)
     {
         return -1;
@@ -54,10 +53,6 @@ int tcp_server_start(tcp_server_t *const server)
 
     const int reuse = 1;
     if (setsockopt(tmp_serv_fd, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof(reuse)) < 0)
-        goto FAIL;
-
-    const int flags = fcntl(tmp_serv_fd, F_GETFL);
-    if (flags < 0 || fcntl(tmp_serv_fd, F_SETFL, flags | O_NONBLOCK) < 0)
         goto FAIL;
 
     if (bind(tmp_serv_fd, (struct sockaddr *)&addr, sizeof(addr)) < 0)
@@ -91,7 +86,7 @@ int tcp_server_accept(tcp_server_t *const server)
         return -1;
     }
 
-    return accept(server->socket_fd, NULL, NULL);
+    return accept4(server->socket_fd, NULL, NULL, SOCK_NONBLOCK | SOCK_CLOEXEC);
 }
 
 void tcp_server_stop(tcp_server_t *const server)

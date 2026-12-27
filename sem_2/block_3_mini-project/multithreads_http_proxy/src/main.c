@@ -10,6 +10,12 @@
 
 int main(int argc, char *argv[])
 {
+    if (signal(SIGPIPE, SIG_IGN) == SIG_ERR)
+    {
+        perror("signal");
+        return EXIT_FAILURE;
+    }
+
     server_config_t serv_config;
     if (args_parse(&serv_config, argc, argv) < 0)
         return EXIT_FAILURE;
@@ -53,7 +59,6 @@ int main(int argc, char *argv[])
     manager.stop_fd = shutdown_signal_read_fd(&sig);
 
     DBG_LOG("main", "Server listening on port %u (max workers: %u)", (unsigned)serv_config.port, serv_config.max_workers);
-    fflush(stdout);
 
     if (accept_loop(&server, &manager, manager.stop_fd) == 0)
         status = EXIT_SUCCESS;

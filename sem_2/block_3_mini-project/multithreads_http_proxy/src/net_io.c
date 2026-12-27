@@ -1,6 +1,7 @@
 #include "net_io.h"
 
 #include <errno.h>
+#include <limits.h>
 #include <poll.h>
 #include <sys/socket.h>
 #include <time.h>
@@ -29,7 +30,7 @@ int net_wait(const int fd, const short events, const int stop_fd, const long lon
             {.fd = fd, .events = events},
         };
 
-        const int ready = poll(fds, 2, (int)left);
+        const int ready = poll(fds, 2, left > INT_MAX ? INT_MAX : (int)left);
         if (ready < 0 && errno != EINTR)
             return -1;
 
@@ -42,7 +43,7 @@ int net_wait(const int fd, const short events, const int stop_fd, const long lon
             return -1;
         }
 
-        return 0;
+        return fds[1].revents;
     }
 }
 

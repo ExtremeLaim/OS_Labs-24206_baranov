@@ -1,5 +1,4 @@
 #include "cli.h"
-#include "debugger.h"
 
 #include <errno.h>
 #include <limits.h>
@@ -40,19 +39,19 @@ int args_parse(server_config_t *config, int argc, char *argv[])
 
     if (argc >= 2 && parse_number(argv[1], MIN_PORTNUMBER, MAX_PORTNUMBER, &port) < 0)
     {
-        DBG_ERR("cli", "Invalid port: %s\n", argv[1]);
+        fprintf(stderr, "Invalid port: %s\n", argv[1]);
         return -1;
     }
 
     if (argc >= 3 && parse_number(argv[2], 1, INT_MAX, &max_pconn) < 0)
     {
-        DBG_ERR("cli", "Invalid max pending connections: %s\n", argv[2]);
+        fprintf(stderr, "Invalid max pending connections: %s\n", argv[2]);
         return -1;
     }
 
     if (argc >= 4 && parse_number(argv[3], 1, LIMIT_MAXWORKERS, &max_workers) < 0)
     {
-        DBG_ERR("cli", "Invalid max workers: %s\n", argv[3]);
+        fprintf(stderr, "Invalid max workers: %s\n", argv[3]);
         return -1;
     }
 

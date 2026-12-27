@@ -2,7 +2,6 @@
 #include "net_io.h"
 
 #include <errno.h>
-#include <fcntl.h>
 #include <netdb.h>
 #include <poll.h>
 #include <stdio.h>
@@ -13,16 +12,12 @@
 
 static int connect_one(const struct addrinfo *ai, const int stop_fd, const long long deadline)
 {
-    const int fd = socket(ai->ai_family, ai->ai_socktype, ai->ai_protocol);
+    const int fd = socket(ai->ai_family, ai->ai_socktype | SOCK_NONBLOCK | SOCK_CLOEXEC, ai->ai_protocol);
     if (fd < 0)
         return -1;
 
     int err = 0;
     socklen_t err_len = sizeof(err);
-    const int flags = fcntl(fd, F_GETFL);
-
-    if (flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) < 0)
-        goto FAIL;
 
     if (connect(fd, ai->ai_addr, ai->ai_addrlen) == 0)
         return fd;

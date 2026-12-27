@@ -75,6 +75,6 @@ int accept_loop(tcp_server_t *server, worker_manager_t *manager, int stop_fd)
             continue;
         }
 
-        DBG_LOG("acceptor", "New client connected, fd=%d\n", client_fd);
+        DBG_LOG("acceptor", "New client connected, fd=%d", client_fd);
     }
 }

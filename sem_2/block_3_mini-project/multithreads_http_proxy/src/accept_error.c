@@ -10,6 +10,7 @@ accept_error_t check_accept_error(const int err)
     switch (err)
     {
     case EINTR:
+    case EPERM:
     case ECONNABORTED:
     case ENETDOWN:
     case EPROTO:

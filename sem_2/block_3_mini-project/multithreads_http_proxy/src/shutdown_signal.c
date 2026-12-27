@@ -1,6 +1,7 @@
 #include "shutdown_signal.h"
 
 #include <errno.h>
+#include <fcntl.h>
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
@@ -17,8 +18,6 @@ static void *signal_thread(void *arg)
         perror("sigwait");
     }
 
-    worker_manager_shutdown(sig->manager);
-
     const char byte = 0;
     for (;;)
     {
@@ -29,6 +28,9 @@ static void *signal_thread(void *arg)
         }
         break;
     }
+
+    if (worker_manager_shutdown(sig->manager) < 0)
+        perror("worker_manager_shutdown");
 
     return NULL;
 }
@@ -63,7 +65,7 @@ int shutdown_signal_start(shutdown_signal_t *sig, worker_manager_t *manager)
         return -1;
     }
 
-    if (pipe(sig->stop_pipe) < 0)
+    if (pipe2(sig->stop_pipe, O_CLOEXEC) < 0)
         return -1;
 
     sig->manager = manager;
@@ -106,7 +108,6 @@ int shutdown_signal_stop(shutdown_signal_t *sig)
     if (err)
         goto FAIL;
 
-    shutdown_signal_destroy(sig);
     return 0;
 
 FAIL:

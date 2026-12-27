@@ -194,7 +194,7 @@ int worker_manager_shutdown(worker_manager_t *manager)
         if (slot->state != WORKER_RUNNING)
             continue;
 
-        if (shutdown(slot->client_fd, SHUT_RDWR) < 0 && errno != ENOTCONN && !first_error)
+        if (shutdown(slot->client_fd, SHUT_RD) < 0 && errno != ENOTCONN && !first_error)
             first_error = errno;
     }
 
