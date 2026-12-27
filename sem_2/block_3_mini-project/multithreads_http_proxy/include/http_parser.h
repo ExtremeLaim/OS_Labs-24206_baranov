@@ -4,9 +4,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define HTTP_MAX_HEAD 8192          // request line + headers + final CRLF
+#define HTTP_MAX_HEAD 8192 // request line + headers + final CRLF
 #define HTTP_MAX_HEADERS 64
-#define HTTP_MAX_BODY (1024 * 1024)
 
 /* A fragment of the request buffer. NOT null-terminated, owns nothing. */
 typedef struct HttpSlice_
@@ -31,8 +30,8 @@ typedef struct HttpRequest_
     size_t header_count;
 
     size_t head_len; // 0 until the whole head has been parsed
-    size_t content_length;
-    http_slice_t body;
+    uint64_t content_length;
+    http_slice_t body; // only the part that is already in the buffer
 } http_request_t;
 
 typedef struct HttpTarget_
@@ -45,12 +44,12 @@ typedef struct HttpTarget_
 typedef enum HttpParseResult_
 {
     HTTP_PARSE_OK,
-    HTTP_PARSE_INCOMPLETE,       // read more data and call again
-    HTTP_PARSE_BAD_REQUEST,      // 400
-    HTTP_PARSE_HEAD_TOO_LARGE,   // 431
-    HTTP_PARSE_BODY_TOO_LARGE,   // 413
-    HTTP_PARSE_NOT_IMPLEMENTED,  // 501
-    HTTP_PARSE_BAD_VERSION       // 505
+    HTTP_PARSE_INCOMPLETE,      // read more data and call again
+    HTTP_PARSE_BAD_REQUEST,     // 400
+    HTTP_PARSE_HEAD_TOO_LARGE,  // 431
+    HTTP_PARSE_BODY_TOO_LARGE,  // 413: Content-Length does not fit in 64 bits
+    HTTP_PARSE_NOT_IMPLEMENTED, // 501
+    HTTP_PARSE_BAD_VERSION      // 505
 } http_parse_result_t;
 
 /*
@@ -59,8 +58,8 @@ typedef enum HttpParseResult_
  * Stateless: pass the whole accumulated data every time. All slices point
  * into buf and become invalid if it is moved or changed.
  *
- * With HTTP_PARSE_INCOMPLETE, a non-zero head_len means that the head is
- * valid and head_len + content_length bytes are needed in total.
+ * HTTP_PARSE_OK is returned as soon as the head is complete. The rest of
+ * the body (content_length - body.len bytes) has to be read by the caller.
  * Bytes following the body are ignored (one request per connection).
  */
 http_parse_result_t http_parse_request(const char *buf, size_t len, http_request_t *req);

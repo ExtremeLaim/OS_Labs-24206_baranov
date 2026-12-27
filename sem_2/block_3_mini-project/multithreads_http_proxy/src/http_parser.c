@@ -147,17 +147,18 @@ static http_parse_result_t parse_content_length(http_request_t *req)
             return HTTP_PARSE_BAD_REQUEST;
         seen = 1;
 
-        size_t value = 0;
+        uint64_t value = 0;
         for (size_t j = 0; j < h->value.len; ++j)
         {
             const unsigned char c = (unsigned char)h->value.ptr[j];
             if (!is_digit(c))
                 return HTTP_PARSE_BAD_REQUEST;
 
-            // value <= HTTP_MAX_BODY here, so this cannot overflow
-            value = value * 10 + (size_t)(c - '0');
-            if (value > HTTP_MAX_BODY)
+            const uint64_t digit = (uint64_t)(c - '0');
+            if (value > (UINT64_MAX - digit) / 10)
                 return HTTP_PARSE_BODY_TOO_LARGE;
+
+            value = value * 10 + digit;
         }
 
         req->content_length = value;
@@ -220,10 +221,9 @@ http_parse_result_t http_parse_request(const char *buf, const size_t len, http_r
 
     req->head_len = head_len;
 
-    if (len - head_len < req->content_length)
-        return HTTP_PARSE_INCOMPLETE;
-
-    req->body = (http_slice_t){buf + head_len, req->content_length};
+    const size_t available = len - head_len;
+    req->body = (http_slice_t){buf + head_len,
+                               available < req->content_length ? available : (size_t)req->content_length};
 
     return HTTP_PARSE_OK;
 }
