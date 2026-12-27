@@ -34,7 +34,7 @@ int accept_loop(tcp_server_t *server, worker_manager_t *manager, int stop_fd)
 
         if (fds[0].revents)
         {
-            errno = EIO; // the stop pipe is broken
+            errno = EIO;
             return -1;
         }
 
@@ -44,7 +44,6 @@ int accept_loop(tcp_server_t *server, worker_manager_t *manager, int stop_fd)
             const int err = errno;
             const accept_error_t kind = check_accept_error(err);
 
-            // Nothing to accept on a non-blocking socket is not an error
             if (err == EAGAIN || err == EWOULDBLOCK)
                 continue;
 

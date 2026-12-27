@@ -97,12 +97,6 @@ int tcp_server_accept(tcp_server_t *const server)
 
     client_fd = accept(server->socket_fd, NULL, NULL);
 
-    struct timeval tv = {.tv_sec = 5, .tv_usec = 0};
-    if (setsockopt(client_fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv)) < 0)
-        goto FAIL;
-    if (setsockopt(client_fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv)) < 0)
-        goto FAIL;
-
     return client_fd;
 FAIL:
     err = errno;

@@ -14,6 +14,7 @@ all: $(TARGET)
 
 $(TARGET): $(OBJ)
 	$(CC) $(LDFLAGS) $(OBJ) -o $(TARGET) $(LDLIBS)
+	@rm -f $(OBJ) $(DEP)
 
 src/%.o: src/%.c
 	$(CC) $(CFLAGS) -MMD -MP -c $< -o $@
