@@ -1,7 +1,13 @@
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
+
 #include "net_io.h"
 
 #include <errno.h>
 #include <limits.h>
+#include <netinet/in.h>
+#include <netinet/tcp.h>
 #include <poll.h>
 #include <sys/socket.h>
 #include <time.h>
@@ -14,7 +20,17 @@ long long net_now_ms(void)
     return (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
 }
 
-int net_wait(const int fd, const short events, const int stop_fd, const long long deadline)
+void net_keepalive(const int fd)
+{
+    const int on = 1, idle = 60, interval = 10, count = 5;
+
+    (void)setsockopt(fd, SOL_SOCKET, SO_KEEPALIVE, &on, sizeof(on));
+    (void)setsockopt(fd, IPPROTO_TCP, TCP_KEEPIDLE, &idle, sizeof(idle));
+    (void)setsockopt(fd, IPPROTO_TCP, TCP_KEEPINTVL, &interval, sizeof(interval));
+    (void)setsockopt(fd, IPPROTO_TCP, TCP_KEEPCNT, &count, sizeof(count));
+}
+
+int net_wait(const int fd, const short events, const int stop_fd, const int watch_fd, const long long deadline)
 {
     for (;;)
     {
@@ -25,12 +41,13 @@ int net_wait(const int fd, const short events, const int stop_fd, const long lon
             return -1;
         }
 
-        struct pollfd fds[2] = {
+        struct pollfd fds[3] = {
             {.fd = stop_fd, .events = POLLIN},
             {.fd = fd, .events = events},
+            {.fd = watch_fd, .events = POLLRDHUP},
         };
 
-        const int ready = poll(fds, 2, left > INT_MAX ? INT_MAX : (int)left);
+        const int ready = poll(fds, 3, left > INT_MAX ? INT_MAX : (int)left);
         if (ready < 0 && errno != EINTR)
             return -1;
 
@@ -43,6 +60,12 @@ int net_wait(const int fd, const short events, const int stop_fd, const long lon
             return -1;
         }
 
+        if (fds[2].revents)
+        {
+            errno = ECONNRESET;
+            return -1;
+        }
+
         return fds[1].revents;
     }
 }
@@ -51,7 +74,7 @@ ssize_t net_recv(const int fd, void *buf, const size_t size, const int stop_fd, 
 {
     for (;;)
     {
-        if (net_wait(fd, POLLIN, stop_fd, deadline) < 0)
+        if (net_wait(fd, POLLIN, stop_fd, -1, deadline) < 0)
             return -1;
 
         const ssize_t received = recv(fd, buf, size, MSG_DONTWAIT);
@@ -66,10 +89,10 @@ int net_send_all(const int fd, const void *data, size_t len, const int stop_fd, 
 
     while (len > 0)
     {
-        if (net_wait(fd, POLLOUT, stop_fd, net_now_ms() + idle_ms) < 0)
+        if (net_wait(fd, POLLOUT, stop_fd, -1, net_now_ms() + idle_ms) < 0)
             return -1;
 
-        const ssize_t sent = send(fd, pos, len, MSG_NOSIGNAL | MSG_DONTWAIT); // EPIPE
+        const ssize_t sent = send(fd, pos, len, MSG_DONTWAIT);
         if (sent < 0)
         {
             if (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK)

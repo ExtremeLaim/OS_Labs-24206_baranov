@@ -10,9 +10,15 @@
 
 #define ATTEMPT_TIMEOUT_MS 5000
 
-static int connect_one(const struct addrinfo *ai, const int stop_fd, const long long deadline)
+static int connect_one(const struct addrinfo *ai, const int stop_fd, const int client_fd, const long long deadline)
 {
-    const int fd = socket(ai->ai_family, ai->ai_socktype | SOCK_NONBLOCK | SOCK_CLOEXEC, ai->ai_protocol);
+    if (!ai)
+    {
+        errno = EINVAL;
+        return -1;
+    }
+
+    const int fd = socket(ai->ai_family, ai->ai_socktype | SOCK_NONBLOCK, ai->ai_protocol);
     if (fd < 0)
         return -1;
 
@@ -25,7 +31,7 @@ static int connect_one(const struct addrinfo *ai, const int stop_fd, const long 
     if (errno != EINPROGRESS && errno != EINTR)
         goto FAIL;
 
-    if (net_wait(fd, POLLOUT, stop_fd, deadline) < 0)
+    if (net_wait(fd, POLLOUT, stop_fd, client_fd, deadline) < 0)
         goto FAIL;
 
     if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &err, &err_len) < 0)
@@ -43,9 +49,9 @@ FAIL:
     return -1;
 }
 
-int upstream_connect(const char *host, const uint16_t port, const int stop_fd, const int timeout_ms)
+int upstream_connect(const char *host, const uint16_t port, const int stop_fd, const int client_fd, const int timeout_ms)
 {
-    const struct addrinfo hints = {.ai_family = AF_UNSPEC, .ai_socktype = SOCK_STREAM};
+    const struct addrinfo hints = {.ai_family = AF_INET, .ai_socktype = SOCK_STREAM}; // IPv4 + TCP
     struct addrinfo *list = NULL;
     char service[6];
 
@@ -65,12 +71,12 @@ int upstream_connect(const char *host, const uint16_t port, const int stop_fd, c
     {
         const long long attempt = net_now_ms() + ATTEMPT_TIMEOUT_MS;
 
-        fd = connect_one(ai, stop_fd, attempt < deadline ? attempt : deadline);
+        fd = connect_one(ai, stop_fd, client_fd, attempt < deadline ? attempt : deadline);
         if (fd >= 0)
             break;
 
         err = errno;
-        if (err == ECANCELED || net_now_ms() >= deadline)
+        if (err == ECANCELED || err == ECONNRESET || net_now_ms() >= deadline)
             break;
     }
 

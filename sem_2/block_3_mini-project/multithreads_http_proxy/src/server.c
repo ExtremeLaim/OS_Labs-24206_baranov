@@ -8,16 +8,16 @@
 #include <netinet/in.h>
 #include <sys/time.h>
 
-int tcp_server_init(tcp_server_t *const server, const uint16_t port, const unsigned int max_pconn)
+int tcp_server_init(tcp_server_t *const server, const server_config_t *const config)
 {
-    if (!server || port == 0 || max_pconn == 0)
+    if (!server || config->port == 0 || config->max_pconn == 0)
     {
         errno = EINVAL;
         return -1;
     }
 
-    server->port = port;
-    server->max_pconn = max_pconn;
+    server->port = config->port;
+    server->max_pconn = config->max_pconn;
     server->socket_fd = -1;
 
     return 0;
@@ -39,7 +39,7 @@ int tcp_server_start(tcp_server_t *const server)
         return -1;
     }
 
-    int tmp_serv_fd = socket(AF_INET, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+    int tmp_serv_fd = socket(AF_INET, SOCK_STREAM | SOCK_NONBLOCK, 0);
     if (tmp_serv_fd < 0)
     {
         return -1;
@@ -49,7 +49,7 @@ int tcp_server_start(tcp_server_t *const server)
 
     addr.sin_family = AF_INET;
     addr.sin_port = htons(server->port);
-    addr.sin_addr.s_addr = htonl(INADDR_ANY);
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
 
     const int reuse = 1;
     if (setsockopt(tmp_serv_fd, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof(reuse)) < 0)
@@ -86,7 +86,7 @@ int tcp_server_accept(tcp_server_t *const server)
         return -1;
     }
 
-    return accept4(server->socket_fd, NULL, NULL, SOCK_NONBLOCK | SOCK_CLOEXEC);
+    return accept4(server->socket_fd, NULL, NULL, SOCK_NONBLOCK);
 }
 
 void tcp_server_stop(tcp_server_t *const server)

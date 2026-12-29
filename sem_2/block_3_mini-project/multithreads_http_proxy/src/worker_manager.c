@@ -1,154 +1,99 @@
 #include "worker_manager.h"
 #include "worker.h"
-#include "debugger.h"
 #include "mutex_wrap.h"
 
 #include <errno.h>
-#include <stdio.h>
+#include <poll.h>
+#include <stdint.h>
 #include <stdlib.h>
-#include <string.h>
-#include <sys/socket.h>
+#include <sys/eventfd.h>
 #include <unistd.h>
+
+#define WORKER_STACK_SIZE (256 * 1024) // 256 KB
+
+typedef struct WorkerArg_
+{
+    worker_manager_t *manager;
+    int client_fd;
+} worker_arg_t;
 
 static void *client_thread(void *arg)
 {
-    worker_slot_t *slot = arg;
-    worker_manager_t *manager = slot->manager;
+    const worker_arg_t task = *(worker_arg_t *)arg;
+    worker_manager_t *manager = task.manager;
+    free(arg);
 
-    (void)worker_serve(slot->client_fd, manager->stop_fd);
+    (void)worker_serve(task.client_fd, manager->stop_fd);
+    close(task.client_fd);
 
     wrapped_mutex_lock(&manager->lock);
-    close(slot->client_fd); // похуй
-    slot->client_fd = -1;
-    slot->state = WORKER_DONE;
-    wrapped_cond_broadcast(&manager->slot_released);
+
+    const uint64_t one = 1;
+    while (write(manager->released_fd, &one, sizeof(one)) < 0 && errno == EINTR)
+    {
+    }
+
+    if (--manager->active == 0)
+        wrapped_cond_signal(&manager->all_done);
+
     wrapped_mutex_unlock(&manager->lock);
 
     return NULL;
 }
 
-static void join_slot(worker_slot_t *slot)
+int worker_manager_init(worker_manager_t *manager, const int stop_fd)
 {
-    const int err = pthread_join(slot->thread, NULL);
+    manager->released_fd = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
+    if (manager->released_fd < 0)
+        return -1;
+
+    int err = pthread_attr_init(&manager->attr);
     if (err)
-    {
-        fprintf(stderr, "pthread_join: %s\n", strerror(err));
-        abort();
-    }
+        goto FAIL;
 
-    slot->state = WORKER_FREE;
-}
+    err = pthread_attr_setdetachstate(&manager->attr, PTHREAD_CREATE_DETACHED);
+    if (err)
+        goto FAIL_ATTR;
+    err = pthread_attr_setstacksize(&manager->attr, WORKER_STACK_SIZE);
+    if (err)
+        goto FAIL_ATTR;
 
-static worker_slot_t *find_free_slot(worker_manager_t *manager)
-{
-    worker_slot_t *free_slot = NULL;
-
-    for (size_t i = 0; i < manager->max_workers; ++i)
-    {
-        worker_slot_t *slot = &manager->slots[i];
-
-        if (slot->state == WORKER_DONE)
-            join_slot(slot);
-
-        if (slot->state == WORKER_FREE && !free_slot)
-            free_slot = slot;
-    }
-
-    return free_slot;
-}
-
-int worker_manager_init(worker_manager_t *manager, size_t max_workers)
-{
-    if (!manager || max_workers == 0)
-    {
-        errno = EINVAL;
-        return -1;
-    }
-
-    manager->slots = calloc(max_workers, sizeof(*manager->slots));
-    if (!manager->slots)
-        return -1;
-
-    for (size_t i = 0; i < max_workers; ++i)
-    {
-        manager->slots[i].manager = manager;
-        manager->slots[i].client_fd = -1;
-        manager->slots[i].state = WORKER_FREE;
-    }
-
-    manager->max_workers = max_workers;
-    manager->stopping = 0;
-    manager->stop_fd = -1;
+    manager->active = 0;
+    manager->stop_fd = stop_fd;
 
     wrapped_mutex_init(&manager->lock);
-    wrapped_cond_init(&manager->slot_released);
+    wrapped_cond_init(&manager->all_done);
 
     return 0;
+
+FAIL_ATTR:
+    pthread_attr_destroy(&manager->attr);
+FAIL:
+    close(manager->released_fd);
+    errno = err;
+    return -1;
 }
 
-int worker_manager_acquire(worker_manager_t *manager)
+int worker_manager_start(worker_manager_t *manager, const int client_fd)
 {
-    if (!manager || !manager->slots)
-    {
-        errno = EINVAL;
+    worker_arg_t *arg = malloc(sizeof(*arg));
+    if (!arg)
         return -1;
-    }
+
+    *arg = (worker_arg_t){manager, client_fd};
 
     wrapped_mutex_lock(&manager->lock);
 
-    if (!manager->stopping && !find_free_slot(manager))
-        DBG_WARN("manager", "All %zu workers are busy, new clients wait in the pending", manager->max_workers);
-
-    while (!manager->stopping && !find_free_slot(manager))
-        wrapped_cond_wait(&manager->slot_released, &manager->lock);
-
-    const int stopping = manager->stopping;
-
-    wrapped_mutex_unlock(&manager->lock);
-
-    if (stopping)
-    {
-        errno = ECANCELED;
-        return -1;
-    }
-
-    return 0;
-}
-
-int worker_manager_start(worker_manager_t *manager, int client_fd)
-{
-    if (!manager || !manager->slots || client_fd < 0)
-    {
-        errno = EINVAL;
-        return -1;
-    }
-
-    int err = 0;
-
-    wrapped_mutex_lock(&manager->lock);
-
-    worker_slot_t *slot = NULL;
-
-    if (manager->stopping)
-        err = ECANCELED;
-    else if (!(slot = find_free_slot(manager)))
-        err = EAGAIN;
-
+    pthread_t thread;
+    const int err = pthread_create(&thread, &manager->attr, client_thread, arg);
     if (!err)
-    {
-        slot->client_fd = client_fd;
-
-        err = pthread_create(&slot->thread, NULL, client_thread, slot);
-        if (err)
-            slot->client_fd = -1;
-        else
-            slot->state = WORKER_RUNNING;
-    }
+        ++manager->active;
 
     wrapped_mutex_unlock(&manager->lock);
 
     if (err)
     {
+        free(arg);
         errno = err;
         return -1;
     }
@@ -156,87 +101,46 @@ int worker_manager_start(worker_manager_t *manager, int client_fd)
     return 0;
 }
 
-int worker_manager_shutdown(worker_manager_t *manager)
+int worker_manager_wait_release(worker_manager_t *manager)
 {
-    if (!manager || !manager->slots)
-    {
-        errno = EINVAL;
-        return -1;
-    }
+    struct pollfd fds[2] = {
+        {.fd = manager->stop_fd, .events = POLLIN},
+        {.fd = manager->released_fd, .events = POLLIN},
+    };
 
     wrapped_mutex_lock(&manager->lock);
-
-    int first_error = 0;
-    const int first_call = !manager->stopping;
-    size_t interrupted = 0;
-
-    manager->stopping = 1;
-
-    for (size_t i = 0; i < manager->max_workers; ++i)
-    {
-        worker_slot_t *slot = &manager->slots[i];
-
-        if (slot->state != WORKER_RUNNING)
-            continue;
-
-        ++interrupted;
-
-        if (shutdown(slot->client_fd, SHUT_RD) < 0 && errno != ENOTCONN && !first_error)
-            first_error = errno;
-    }
-
-    wrapped_cond_broadcast(&manager->slot_released);
-
+    const size_t active = manager->active;
     wrapped_mutex_unlock(&manager->lock);
 
-    if (first_call)
-        DBG_LOG("manager", "Interrupting %zu active connection(s)", interrupted);
+    if (poll(fds, 2, active ? -1 : 0) < 0)
+        return errno == EINTR ? 0 : -1;
 
-    if (first_error)
-    {
-        errno = first_error;
-        return -1;
-    }
+    if (fds[0].revents)
+        return 1;
 
-    return 0;
+    uint64_t count;
+    if (read(manager->released_fd, &count, sizeof(count)) == sizeof(count))
+        return 0;
+
+    return -1;
 }
 
 void worker_manager_wait(worker_manager_t *manager)
 {
-    if (!manager || !manager->slots)
-    {
-        errno = EINVAL;
-        return;
-    }
-
     wrapped_mutex_lock(&manager->lock);
 
-    for (size_t i = 0; i < manager->max_workers; ++i)
-    {
-        worker_slot_t *slot = &manager->slots[i];
-
-        while (slot->state == WORKER_RUNNING)
-            wrapped_cond_wait(&manager->slot_released, &manager->lock);
-
-        if (slot->state == WORKER_DONE)
-            join_slot(slot);
-    }
+    while (manager->active > 0)
+        wrapped_cond_wait(&manager->all_done, &manager->lock);
 
     wrapped_mutex_unlock(&manager->lock);
 }
 
 void worker_manager_destroy(worker_manager_t *manager)
 {
-    if (!manager || !manager->slots)
-        return;
-
-    if (worker_manager_shutdown(manager) < 0)
-        perror("worker_manager_shutdown");
-
     worker_manager_wait(manager);
 
-    wrapped_cond_destroy(&manager->slot_released);
+    wrapped_cond_destroy(&manager->all_done);
     wrapped_mutex_destroy(&manager->lock);
-    free(manager->slots);
-    manager->slots = NULL;
+    pthread_attr_destroy(&manager->attr);
+    close(manager->released_fd);
 }

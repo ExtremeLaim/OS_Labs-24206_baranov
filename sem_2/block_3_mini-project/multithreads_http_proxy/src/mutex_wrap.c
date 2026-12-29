@@ -49,6 +49,11 @@ void wrapped_cond_wait(pthread_cond_t *cond, pthread_mutex_t *mutex)
     check(pthread_cond_wait(cond, mutex), "cond_wait");
 }
 
+void wrapped_cond_signal(pthread_cond_t *cond)
+{
+    check(pthread_cond_signal(cond), "cond_signal");
+}
+
 void wrapped_cond_broadcast(pthread_cond_t *cond)
 {
     check(pthread_cond_broadcast(cond), "cond_broadcast");

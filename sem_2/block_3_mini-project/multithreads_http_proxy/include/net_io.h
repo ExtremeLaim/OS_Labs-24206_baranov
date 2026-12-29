@@ -6,7 +6,9 @@
 
 long long net_now_ms(void);
 
-int net_wait(const int fd, const short events, const int stop_fd, const long long deadline);
+void net_keepalive(const int fd);
+
+int net_wait(const int fd, const short events, const int stop_fd, const int watch_fd, const long long deadline);
 
 ssize_t net_recv(const int fd, void *buf, const size_t size, const int stop_fd, const long long deadline);
 

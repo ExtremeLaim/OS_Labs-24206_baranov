@@ -3,6 +3,7 @@
 
 #include <stdint.h>
 #include <netinet/in.h>
+#include "cli.h"
 
 /*
  * TCP server configuration and state.
@@ -21,7 +22,7 @@ typedef struct TcpServer_
  *   0 - success
  *  -1 - error
  */
-int tcp_server_init(tcp_server_t *server, uint16_t port, unsigned int max_pconn);
+int tcp_server_init(tcp_server_t *server, const server_config_t *const config);
 
 /*
  * Create, configure and bind the server socket.

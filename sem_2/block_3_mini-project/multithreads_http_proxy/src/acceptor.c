@@ -7,8 +7,6 @@
 #include <stdio.h>
 #include <unistd.h>
 
-#define ACCEPT_TIMEWAIT_MS 100 // 100 miliseconds
-
 int accept_loop(tcp_server_t *server, worker_manager_t *manager, int stop_fd)
 {
     struct pollfd fds[2] = {
@@ -18,9 +16,6 @@ int accept_loop(tcp_server_t *server, worker_manager_t *manager, int stop_fd)
 
     for (;;)
     {
-        if (worker_manager_acquire(manager) < 0)
-            return errno == ECANCELED ? 0 : -1;
-
         if (poll(fds, 2, -1) < 0)
         {
             if (errno == EINTR)
@@ -55,9 +50,14 @@ int accept_loop(tcp_server_t *server, worker_manager_t *manager, int stop_fd)
             if (kind == ACCEPT_ERROR_RETRY)
                 continue;
 
-            if (poll(fds, 1, ACCEPT_TIMEWAIT_MS) > 0)
-            {
+            const int released = worker_manager_wait_release(manager);
+            if (released == 1)
                 return 0;
+
+            if (released < 0)
+            {
+                errno = err;
+                return -1;
             }
 
             continue;
@@ -65,13 +65,8 @@ int accept_loop(tcp_server_t *server, worker_manager_t *manager, int stop_fd)
 
         if (worker_manager_start(manager, client_fd) < 0)
         {
-            const int err = errno;
-            close(client_fd);
-
-            if (err == ECANCELED)
-                return 0;
-
             perror("worker_manager_start");
+            close(client_fd);
             continue;
         }
 

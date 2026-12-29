@@ -1,3 +1,7 @@
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
+
 #include "relay.h"
 #include "net_io.h"
 
@@ -7,16 +11,21 @@
 #include <sys/socket.h>
 #include <sys/types.h>
 
-#define RELAY_BUF_SIZE 16384
+#define RELAY_BUF_SIZE 16 * 1024 // 16 KB
+#define STATUS_LINE_MIN 1
 
-static int is_transient(const int err)
+static int is_temp_err(const int err)
 {
     return err == EINTR || err == EAGAIN || err == EWOULDBLOCK;
 }
 
-static void save_status(relay_stats_t *stats, const char *data, const size_t len)
+static void start_response(relay_stats_t *stats, char *data, const size_t len)
 {
-    if (len < 12 || memcmp(data, "HTTP/1.", 7) != 0)
+    // Maybe handle HTTP/0.9 ???
+
+    data[7] = '0';
+
+    if (len < STATUS_LINE_MIN)
         return;
 
     for (size_t i = 9; i < 12; ++i)
@@ -28,9 +37,7 @@ static void save_status(relay_stats_t *stats, const char *data, const size_t len
     memcpy(stats->status, data + 9, 3);
 }
 
-relay_result_t relay_exchange(const int client_fd, const int upstream_fd, const int stop_fd,
-                              const relay_request_t *request, const int idle_ms,
-                              relay_stats_t *stats)
+relay_result_t relay_exchange(const int client_fd, const int upstream_fd, const int stop_fd, const relay_request_t *request, relay_stats_t *stats)
 {
     char up_buf[RELAY_BUF_SIZE];   // client -> upstream
     char down_buf[RELAY_BUF_SIZE]; // upstream -> client
@@ -46,11 +53,10 @@ relay_result_t relay_exchange(const int client_fd, const int upstream_fd, const 
     int upload_failed = 0;
     int upstream_eof = 0;
     int responded = 0;
+    size_t held = 0; // start of the response
 
     memset(stats, 0, sizeof(*stats));
     stats->body_bytes = prefix.len;
-
-    long long deadline = net_now_ms() + idle_ms;
 
     for (;;)
     {
@@ -65,7 +71,7 @@ relay_result_t relay_exchange(const int client_fd, const int upstream_fd, const 
             return RELAY_OK;
 
         const int want_body = up_len == 0 && unread > 0;
-        short client_events = want_body ? POLLIN : 0;
+        short client_events = want_body ? POLLIN : (unread == 0 ? POLLRDHUP : 0);
         short upstream_events = up_len > 0 ? POLLOUT : 0;
 
         if (down_len > 0)
@@ -75,12 +81,11 @@ relay_result_t relay_exchange(const int client_fd, const int upstream_fd, const 
 
         struct pollfd fds[3] = {
             {.fd = stop_fd, .events = POLLIN},
-            {.fd = client_events ? client_fd : -1, .events = client_events},
+            {.fd = client_fd, .events = client_events},
             {.fd = upstream_events ? upstream_fd : -1, .events = upstream_events},
         };
 
-        const long long left = deadline - net_now_ms();
-        const int ready = left > 0 ? poll(fds, 3, (int)left) : 0;
+        const int ready = poll(fds, 3, -1);
 
         if (ready < 0)
         {
@@ -90,20 +95,19 @@ relay_result_t relay_exchange(const int client_fd, const int upstream_fd, const 
             return RELAY_INTERNAL_ERROR;
         }
 
-        if (ready == 0)
-        {
-            errno = ETIMEDOUT;
-            return (down_len > 0 || want_body) ? RELAY_CLIENT_TIMEOUT : RELAY_UPSTREAM_TIMEOUT;
-        }
-
         if (fds[0].revents)
         {
             errno = ECANCELED;
             return RELAY_CANCELED;
         }
 
-        int progress = 0;
         const short failed = POLLERR | POLLHUP;
+
+        if ((fds[1].revents & POLLRDHUP) || (!want_body && down_len == 0 && (fds[1].revents & failed)))
+        {
+            errno = ECONNRESET;
+            return RELAY_CLIENT_CLOSED;
+        }
 
         if (want_body && (fds[1].revents & (POLLIN | failed)))
         {
@@ -114,7 +118,6 @@ relay_result_t relay_exchange(const int client_fd, const int upstream_fd, const 
             {
                 unread -= (uint64_t)n;
                 stats->body_bytes += (uint64_t)n;
-                progress = 1;
 
                 if (!upload_failed)
                 {
@@ -122,7 +125,7 @@ relay_result_t relay_exchange(const int client_fd, const int upstream_fd, const 
                     up_len = (size_t)n;
                 }
             }
-            else if (n == 0 || !is_transient(errno))
+            else if (n == 0 || !is_temp_err(errno))
             {
                 if (n == 0)
                     errno = ECONNRESET;
@@ -133,16 +136,15 @@ relay_result_t relay_exchange(const int client_fd, const int upstream_fd, const 
 
         if (down_len > 0 && (fds[1].revents & (POLLOUT | failed)))
         {
-            const ssize_t n = send(client_fd, down, down_len, MSG_NOSIGNAL | MSG_DONTWAIT);
+            const ssize_t n = send(client_fd, down, down_len, MSG_DONTWAIT);
 
             if (n >= 0)
             {
                 down += n;
                 down_len -= (size_t)n;
                 stats->response_bytes += (uint64_t)n;
-                progress = 1;
             }
-            else if (!is_transient(errno))
+            else if (!is_temp_err(errno))
             {
                 return RELAY_CLIENT_CLOSED;
             }
@@ -150,15 +152,14 @@ relay_result_t relay_exchange(const int client_fd, const int upstream_fd, const 
 
         if ((upstream_events & POLLOUT) && (fds[2].revents & (POLLOUT | failed)))
         {
-            const ssize_t n = send(upstream_fd, up, up_len, MSG_NOSIGNAL | MSG_DONTWAIT);
+            const ssize_t n = send(upstream_fd, up, up_len, MSG_DONTWAIT);
 
             if (n >= 0)
             {
                 up += n;
                 up_len -= (size_t)n;
-                progress = 1;
             }
-            else if (!is_transient(errno))
+            else if (!is_temp_err(errno))
             {
                 upload_failed = 1;
                 up_len = 0;
@@ -168,26 +169,43 @@ relay_result_t relay_exchange(const int client_fd, const int upstream_fd, const 
 
         if ((upstream_events & POLLIN) && (fds[2].revents & (POLLIN | failed)))
         {
-            const ssize_t n = recv(upstream_fd, down_buf, sizeof(down_buf), MSG_DONTWAIT);
+            const ssize_t n = recv(upstream_fd, down_buf + held, sizeof(down_buf) - held, MSG_DONTWAIT);
 
-            if (n > 0)
+            if (n > 0 && responded)
             {
-                if (!responded)
-                    save_status(stats, down_buf, (size_t)n);
-
-                responded = 1;
                 down = down_buf;
                 down_len = (size_t)n;
-                progress = 1;
+            }
+            else if (n > 0)
+            {
+                held += (size_t)n;
+
+                if (held >= STATUS_LINE_MIN)
+                {
+                    start_response(stats, down_buf, held);
+                    responded = 1;
+                    down = down_buf;
+                    down_len = held;
+                    held = 0;
+                }
             }
             else if (n == 0)
             {
                 if (!responded)
-                    return RELAY_UPSTREAM_CLOSED;
+                {
+                    if (held == 0)
+                        return RELAY_UPSTREAM_CLOSED;
+
+                    start_response(stats, down_buf, held);
+                    responded = 1;
+                    down = down_buf;
+                    down_len = held;
+                    held = 0;
+                }
 
                 upstream_eof = 1;
             }
-            else if (!is_transient(errno))
+            else if (!is_temp_err(errno))
             {
                 const int upload_unfinished = upload_failed || unread > 0 || up_len > 0;
 
@@ -197,8 +215,5 @@ relay_result_t relay_exchange(const int client_fd, const int upstream_fd, const 
                 upstream_eof = 1;
             }
         }
-
-        if (progress)
-            deadline = net_now_ms() + idle_ms;
     }
 }
